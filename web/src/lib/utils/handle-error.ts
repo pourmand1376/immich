@@ -31,7 +31,7 @@ export function getServerErrorMessage(error: unknown) {
   return data?.message || error.message;
 }
 
-export function standardizeError(error: unknown) {
+function standardizeError(error: unknown) {
   return error instanceof Error ? error : new Error(String(error));
 }
 
@@ -47,7 +47,7 @@ export function handleError(error: unknown, localizedMessage: string, options?: 
   try {
     let serverMessage = getServerErrorMessage(error);
     if (serverMessage) {
-      serverMessage = `${String(serverMessage).slice(0, 75)}\n(Immich Server Error)`;
+      serverMessage = `${serverMessage.slice(0, 75)}\n(Immich Server Error)`;
     }
 
     const errorMessage = serverMessage || localizedMessage;

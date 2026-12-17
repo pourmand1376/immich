@@ -1,21 +1,12 @@
+import { version as nativeCoreVersion, vipsVersion } from '@immich/native-core';
 import { Injectable } from '@nestjs/common';
 import { exiftool } from 'exiftool-vendored';
 import { exec as execCallback } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
-import sharp from 'sharp';
-import { ConfigRepository } from 'src/repositories/config.repository';
-import { LoggingRepository } from 'src/repositories/logging.repository';
-
-export interface GitHubRelease {
-  id: number;
-  url: string;
-  tag_name: string;
-  name: string;
-  created_at: string;
-  published_at: string;
-  body: string;
-}
+import { ReleaseChannel } from 'src/enum.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 export interface VersionResponse {
   version: string;
@@ -34,7 +25,7 @@ const exec = promisify(execCallback);
 const maybeFirstLine = async (command: string): Promise<string> => {
   try {
     const { stdout } = await exec(command);
-    return stdout.trim().split('\n')[0] || '';
+    return stdout.trim().split('\n', 1)[0] || '';
   } catch {
     return '';
   }
@@ -64,10 +55,21 @@ export class ServerInfoRepository {
     this.logger.setContext(ServerInfoRepository.name);
   }
 
-  async getLatestRelease(): Promise<VersionResponse> {
+  async getLatestRelease(channel: ReleaseChannel): Promise<VersionResponse> {
     try {
       const { versionCheck } = this.configRepository.getEnv();
-      const response = await fetch(versionCheck.url);
+      const url = new URL(versionCheck.url);
+      switch (channel) {
+        case ReleaseChannel.Stable: {
+          url.searchParams.append('channel', 'stable');
+          break;
+        }
+        case ReleaseChannel.ReleaseCandidate: {
+          url.searchParams.append('channel', 'rc');
+          break;
+        }
+      }
+      const response = await fetch(url);
 
       if (!response.ok) {
         throw new Error(`Version check request failed with status ${response.status}: ${await response.text()}`);
@@ -99,6 +101,7 @@ export class ServerInfoRepository {
 
       const lockfile: BuildLockfile | undefined = await readFile(resourcePaths.lockFile)
         .then((buffer) => JSON.parse(buffer.toString()))
+
         .catch(() => this.logger.warn(`Failed to read ${resourcePaths.lockFile}`));
 
       const [nodejsVersion, ffmpegVersion, magickVersion, exiftoolVersion] = await Promise.all([
@@ -116,7 +119,7 @@ export class ServerInfoRepository {
         exiftool.version(),
       ]);
 
-      const libvipsVersion = getLockfileVersion('libvips', lockfile) || sharp.versions.vips;
+      const libvipsVersion = getLockfileVersion('libvips', lockfile) || vipsVersion();
 
       this.buildVersions = {
         nodejs: nodejsVersion,
@@ -128,5 +131,9 @@ export class ServerInfoRepository {
     }
 
     return this.buildVersions;
+  }
+
+  getNativeCoreVersion(): string {
+    return nativeCoreVersion();
   }
 }

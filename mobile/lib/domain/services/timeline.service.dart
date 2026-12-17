@@ -5,9 +5,10 @@ import 'package:collection/collection.dart';
 import 'package:immich_mobile/constants/constants.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/events.model.dart';
+import 'package:immich_mobile/domain/models/map.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
-import 'package:immich_mobile/infrastructure/repositories/metadata.repository.dart';
+import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/timeline.repository.dart';
 import 'package:immich_mobile/utils/async_mutex.dart';
 
@@ -38,13 +39,13 @@ enum TimelineOrigin {
 }
 
 class TimelineFactory {
-  final DriftTimelineRepository _timelineRepository;
-  final MetadataRepository _metadataRepository;
+  final TimelineRepository _timelineRepository;
+  final SettingsRepository _settingsRepository;
 
-  const TimelineFactory({required this._timelineRepository, required this._metadataRepository});
+  const TimelineFactory({required this._timelineRepository, required this._settingsRepository});
 
   GroupAssetsBy get groupBy {
-    final group = _metadataRepository.appConfig.timeline.groupAssetsBy;
+    final group = _settingsRepository.appConfig.timeline.groupAssetsBy;
     // We do not support auto grouping in the new timeline yet, fallback to day grouping
     return group == GroupAssetsBy.auto ? GroupAssetsBy.day : group;
   }
@@ -85,8 +86,12 @@ class TimelineFactory {
   TimelineService fromAssetsWithBuckets(List<BaseAsset> assets, TimelineOrigin type) =>
       TimelineService(_timelineRepository.fromAssetsWithBuckets(assets, type));
 
-  TimelineService map(List<String> userIds, TimelineMapOptions options) =>
-      TimelineService(_timelineRepository.map(userIds, options, groupBy));
+  /// Creates a TimelineService for serving geographical map queries, such assets within bounded locations
+  TimelineService geographicMap(
+    List<String> userIds,
+    TimelineMapOptions Function() currentOptions,
+    Stream<TimelineMapOptions> optionsStream,
+  ) => TimelineService(_timelineRepository.geographicMap(userIds, currentOptions, optionsStream, groupBy));
 }
 
 class TimelineService {
@@ -106,32 +111,34 @@ class TimelineService {
 
   TimelineService._({required this._assetSource, required this._bucketSource, required this.origin}) {
     _bucketSubscription = _bucketSource().listen((buckets) {
-      _mutex.run(() async {
-        final totalAssets = buckets.fold<int>(0, (acc, bucket) => acc + bucket.assetCount);
+      unawaited(
+        _mutex.run(() async {
+          final totalAssets = buckets.fold<int>(0, (acc, bucket) => acc + bucket.assetCount);
 
-        if (totalAssets == 0) {
-          _bufferOffset = 0;
-          _buffer = [];
-        } else {
-          final int offset;
-          final int count;
-          // When the buffer is empty or the old bufferOffset is greater than the new total assets,
-          // we need to reset the buffer and load the first batch of assets.
-          if (_bufferOffset >= totalAssets || _buffer.isEmpty) {
-            offset = 0;
-            count = kTimelineAssetLoadBatchSize;
+          if (totalAssets == 0) {
+            _bufferOffset = 0;
+            _buffer = [];
           } else {
-            offset = _bufferOffset;
-            count = math.min(_buffer.length, totalAssets - _bufferOffset);
+            final int offset;
+            final int count;
+            // When the buffer is empty or the old bufferOffset is greater than the new total assets,
+            // we need to reset the buffer and load the first batch of assets.
+            if (_bufferOffset >= totalAssets || _buffer.isEmpty) {
+              offset = 0;
+              count = kTimelineAssetLoadBatchSize;
+            } else {
+              offset = _bufferOffset;
+              count = math.min(_buffer.length, totalAssets - _bufferOffset);
+            }
+            _buffer = await _assetSource(offset, count);
+            _bufferOffset = offset;
           }
-          _buffer = await _assetSource(offset, count);
-          _bufferOffset = offset;
-        }
 
-        // change the state's total assets count only after the buffer is reloaded
-        _totalAssets = totalAssets;
-        EventStream.shared.emit(const TimelineReloadEvent());
-      });
+          // change the state's total assets count only after the buffer is reloaded
+          _totalAssets = totalAssets;
+          EventStream.shared.emit(const TimelineReloadEvent());
+        }),
+      );
     });
   }
 
@@ -178,7 +185,7 @@ class TimelineService {
     if (!hasRange(index, count)) {
       throw RangeError('TimelineService::getAssets Index out of range');
     }
-    int start = index - _bufferOffset;
+    final int start = index - _bufferOffset;
     return _buffer.slice(start, start + count);
   }
 
@@ -186,15 +193,6 @@ class TimelineService {
   Future<void> preloadAssets(int index) => _mutex.run(() => _loadAssets(index, math.min(5, _totalAssets - index)));
 
   BaseAsset getRandomAsset() => _buffer.elementAt(math.Random().nextInt(_buffer.length));
-
-  BaseAsset getAsset(int index) {
-    if (!hasRange(index, 1)) {
-      throw RangeError(
-        'TimelineService::getAsset Index $index not in buffer range [$_bufferOffset, ${_bufferOffset + _buffer.length})',
-      );
-    }
-    return _buffer.elementAt(index - _bufferOffset);
-  }
 
   /// Gets an asset at the given index, automatically loading the buffer if needed.
   /// This is an async version that can handle out-of-range indices by loading the appropriate buffer.
@@ -231,6 +229,15 @@ class TimelineService {
   int? getIndex(String heroTag) {
     final index = _buffer.indexWhere((a) => a.heroTag == heroTag);
     return index >= 0 ? _bufferOffset + index : null;
+  }
+
+  Set<BaseAsset> refreshAssets(Set<BaseAsset> assets) {
+    final byId = {
+      for (final asset in assets) ?asset.remoteId: asset,
+      for (final asset in assets) ?asset.localId: asset,
+    };
+    final reloaded = {for (final asset in _buffer) ?(byId[asset.remoteId] ?? byId[asset.localId]): asset};
+    return {for (final asset in assets) reloaded[asset] ?? asset};
   }
 
   Future<void> dispose() async {

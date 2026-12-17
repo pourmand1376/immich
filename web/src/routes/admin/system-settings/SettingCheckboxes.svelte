@@ -1,17 +1,21 @@
-<script lang="ts">
+<script lang="ts" generics="T extends string | number">
+  import SettingSourceHint from '#lib/components/shared-components/settings/SettingSourceHint.svelte';
+  import { createAdminConfigField, type AdminConfigKey } from '#lib/queries/config-admin.query.ts';
   import { Checkbox, Label } from '@immich/ui';
   import { t } from 'svelte-i18n';
   import { quintOut } from 'svelte/easing';
   import { fly } from 'svelte/transition';
 
   interface Props {
-    value: string[];
-    options: { value: string; text: string }[];
+    value: T[];
+    options: { value: T; text: string }[];
     label?: string;
     desc?: string;
     name?: string;
     isEdited?: boolean;
+    key?: AdminConfigKey;
     disabled?: boolean;
+    lockedOptions?: T[];
   }
 
   let {
@@ -21,12 +25,17 @@
     desc = '',
     name = '',
     isEdited = false,
+    key,
     disabled = false,
+    lockedOptions = [],
   }: Props = $props();
 
-  function handleCheckboxChange(option: string) {
+  function handleCheckboxChange(option: T) {
     value = value.includes(option) ? value.filter((item) => item !== option) : [...value, option];
   }
+
+  const configField = createAdminConfigField(() => key);
+  const isDisabled = $derived(disabled || configField.isLocked);
 </script>
 
 <div class="mb-4 w-full">
@@ -57,11 +66,12 @@
           size="tiny"
           id="{option.value}-checkbox"
           checked={value.includes(option.value)}
-          {disabled}
+          disabled={isDisabled || lockedOptions.includes(option.value)}
           onCheckedChange={() => handleCheckboxChange(option.value)}
         />
         <Label label={option.text} for="{option.value}-checkbox" size="small" />
       </div>
     {/each}
   </div>
+  <SettingSourceHint field={configField.field} />
 </div>

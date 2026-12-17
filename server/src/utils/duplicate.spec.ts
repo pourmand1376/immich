@@ -1,9 +1,9 @@
-import { AssetResponseDto } from 'src/dtos/asset-response.dto';
-import { ExifResponseSchema } from 'src/dtos/exif.dto';
-import { AssetType, AssetVisibility } from 'src/enum';
-import { getExifCount, suggestDuplicate, suggestDuplicateKeepAssetIds } from 'src/utils/duplicate';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
+import { AssetResponseDto } from 'src/dtos/asset-response.dto.js';
+import { ExifResponseSchema } from 'src/dtos/exif.dto.js';
+import { AssetType, AssetVisibility } from 'src/enum.js';
+import { getExifCount, suggestDuplicate, suggestDuplicateKeepAssetIds } from 'src/utils/duplicate.js';
 
 type ExifInfoInput = Partial<z.infer<typeof ExifResponseSchema>>;
 
@@ -78,7 +78,7 @@ describe('duplicate utils', () => {
         model: null,
         latitude: undefined,
         city: '',
-        rating: 0,
+        rating: null,
       });
       // fileSizeInByte (1000) + make ('Canon') = 2 truthy values
       // model (null), latitude (undefined), city (''), rating (0) are all falsy

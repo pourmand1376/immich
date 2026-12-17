@@ -1,59 +1,32 @@
 <script lang="ts">
-  import { locale } from '$lib/stores/preferences.store';
+  import CalendarHeatmap from '#lib/components/CalendarHeatmap.svelte';
+  import Skeleton from '#lib/elements/Skeleton.svelte';
+  import { getAlbumStatisticsQuery } from '#lib/queries/album.query.ts';
+  import { getAssetStatisticsQuery } from '#lib/queries/asset.query.ts';
+  import { createQuery } from '#lib/queries/client.ts';
+  import { getMyCalendarHeatmapQuery } from '#lib/queries/user.query.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
   import {
     AssetVisibility,
-    getAlbumStatistics,
-    getAssetStatistics,
+    CalendarHeatmapType,
     type AlbumStatisticsResponseDto,
     type AssetStatsResponseDto,
   } from '@immich/sdk';
   import { Heading, Table, TableBody, TableCell, TableHeader, TableHeading, TableRow } from '@immich/ui';
-  import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
 
-  let timelineStats: AssetStatsResponseDto = $state({
-    videos: 0,
-    images: 0,
-    total: 0,
-  });
-
-  let favoriteStats: AssetStatsResponseDto = $state({
-    videos: 0,
-    images: 0,
-    total: 0,
-  });
-
-  let archiveStats: AssetStatsResponseDto = $state({
-    videos: 0,
-    images: 0,
-    total: 0,
-  });
-
-  let trashStats: AssetStatsResponseDto = $state({
-    videos: 0,
-    images: 0,
-    total: 0,
-  });
-
-  let albumStats: AlbumStatisticsResponseDto = $state({
-    owned: 0,
-    shared: 0,
-    notShared: 0,
-  });
-
-  const getUsage = async () => {
-    [timelineStats, favoriteStats, archiveStats, trashStats, albumStats] = await Promise.all([
-      getAssetStatistics({ visibility: AssetVisibility.Timeline }),
-      getAssetStatistics({ isFavorite: true }),
-      getAssetStatistics({ visibility: AssetVisibility.Archive }),
-      getAssetStatistics({ isTrashed: true }),
-      getAlbumStatistics(),
-    ]);
+  const queries = {
+    albums: createQuery(getAlbumStatisticsQuery),
+    timeline: createQuery(() => getAssetStatisticsQuery({ visibility: AssetVisibility.Timeline })),
+    favorites: createQuery(() => getAssetStatisticsQuery({ isFavorite: true })),
+    archive: createQuery(() => getAssetStatisticsQuery({ visibility: AssetVisibility.Archive })),
+    trash: createQuery(() => getAssetStatisticsQuery({ isTrashed: true })),
+    uploads: createQuery(() => getMyCalendarHeatmapQuery(CalendarHeatmapType.Upload)),
+    taken: createQuery(() => getMyCalendarHeatmapQuery(CalendarHeatmapType.Taken)),
   };
 
-  onMount(async () => {
-    await getUsage();
-  });
+  const emptyStats: AssetStatsResponseDto = { videos: 0, images: 0, total: 0 };
+  const albumStats: AlbumStatisticsResponseDto = $derived(queries.albums.data ?? { owned: 0, shared: 0, notShared: 0 });
 </script>
 
 {#snippet row(viewName: string, stats: AssetStatsResponseDto)}
@@ -75,10 +48,10 @@
       <TableHeading class="w-1/4">{$t('total')}</TableHeading>
     </TableHeader>
     <TableBody>
-      {@render row($t('timeline'), timelineStats)}
-      {@render row($t('favorites'), favoriteStats)}
-      {@render row($t('archive'), archiveStats)}
-      {@render row($t('trash'), trashStats)}
+      {@render row($t('timeline'), queries.timeline.data ?? emptyStats)}
+      {@render row($t('favorites'), queries.favorites.data ?? emptyStats)}
+      {@render row($t('archive'), queries.archive.data ?? emptyStats)}
+      {@render row($t('trash'), queries.trash.data ?? emptyStats)}
     </TableBody>
   </Table>
 
@@ -95,4 +68,28 @@
       </TableRow>
     </TableBody>
   </Table>
+
+  <div class="hidden lg:block">
+    <Heading size="tiny" class="mt-8">{$t('uploads')}</Heading>
+    {#if queries.uploads.data}
+      <CalendarHeatmap
+        data={queries.uploads.data}
+        itemLabel={(item) => $t('upload_day_count', { values: item })}
+        totalLabel={(count) => $t('uploads_count', { values: { count } })}
+      />
+    {:else}
+      <Skeleton height={80} class="mt-2 rounded-lg" />
+    {/if}
+
+    <Heading size="tiny" class="mt-8">{$t('assets')}</Heading>
+    {#if queries.taken.data}
+      <CalendarHeatmap
+        data={queries.taken.data}
+        itemLabel={(item) => $t('asset_day_count', { values: item })}
+        totalLabel={(count) => $t('assets_count', { values: { count } })}
+      />
+    {:else}
+      <Skeleton height={80} class="mt-2 rounded-lg" />
+    {/if}
+  </div>
 </section>

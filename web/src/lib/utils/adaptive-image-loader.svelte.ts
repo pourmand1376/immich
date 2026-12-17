@@ -1,9 +1,9 @@
-import type { LoadImageFunction } from '$lib/actions/image-loader.svelte';
-import { cancelImageUrl } from '$lib/utils/sw-messaging';
+import type { LoadImageFunction } from '#lib/actions/image-loader.svelte.ts';
+import { cancelImageUrl } from '#lib/utils/sw-messaging.ts';
 
 export type ImageQuality = 'thumbnail' | 'preview' | 'original';
 
-export type ImageStatus = 'unloaded' | 'success' | 'error';
+type ImageStatus = 'unloaded' | 'success' | 'error';
 
 export type ImageLoaderStatus = {
   urls: Record<ImageQuality, string | undefined>;
@@ -18,7 +18,7 @@ type ImageLoaderCallbacks = {
   onError?: () => void;
 };
 
-export type QualityConfig = {
+type QualityConfig = {
   url: string;
   quality: ImageQuality;
   onAfterLoad?: (loader: AdaptiveImageLoader) => void;
@@ -86,6 +86,7 @@ export class AdaptiveImageLoader {
 
     const config = this.qualityConfigs[quality];
 
+    // eslint-disable-next-line unicorn/no-computed-property-existence-check
     if (!this.status.urls[quality]) {
       return;
     }
@@ -129,6 +130,7 @@ export class AdaptiveImageLoader {
       return false;
     }
 
+    // eslint-disable-next-line unicorn/no-computed-property-existence-check
     if (this.status.urls[quality]) {
       return true;
     }

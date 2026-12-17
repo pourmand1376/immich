@@ -1,6 +1,6 @@
-# Server Commands
+# Server commands
 
-The `immich-server` docker image comes preinstalled with an administrative CLI (`immich-admin`) that supports the following commands:
+The `immich-server` Docker image comes preinstalled with an administrative CLI (`immich-admin`) that supports the following commands:
 
 | Command                    | Description                                                   |
 | -------------------------- | ------------------------------------------------------------- |
@@ -18,6 +18,8 @@ The `immich-server` docker image comes preinstalled with an administrative CLI (
 | `version`                  | Print Immich version                                          |
 | `change-media-location`    | Change database file paths to align with a new media location |
 | `schema-check`             | Verify database migrations and check for schema drift         |
+| `setup-enable`             | Make the initial admin setup available again                  |
+| `setup-disable`            | Mark the initial admin setup as complete                      |
 
 ## How to run a command
 
@@ -35,6 +37,7 @@ Found Admin:
 - Email=admin@example.com
 - Name=Immich Admin
 ? Please choose a new password (optional) immich-is-cool
+? Invalidate existing sessions? Yes
 The admin password has been updated.
 ```
 
@@ -83,6 +86,20 @@ immich-admin disable-oauth-login
 OAuth login has been disabled.
 ```
 
+Enable setup
+
+```
+immich-admin setup-enable
+Setup has been enabled.
+```
+
+Disable setup
+
+```
+immich-admin setup-disable
+Setup has been disabled.
+```
+
 List Users
 
 ```
@@ -90,7 +107,7 @@ immich-admin list-users
 [
   {
     id: 'e65e6f88-2a30-4dbe-8dd9-1885f4889b53',
-    email: 'immich@example.com.com',
+    email: 'immich@example.com',
     name: 'Immich Admin',
     storageLabel: 'admin',
     externalPath: null,

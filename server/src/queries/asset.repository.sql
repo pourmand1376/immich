@@ -192,7 +192,8 @@ select
             from
               "person"
             where
-              "asset_face"."personId" = "person"."id"
+              "person"."personGroupId" = "asset_face"."personGroupId"
+              and "person"."ownerId" = "asset"."ownerId"
           ) as "person" on true
         where
           "asset_face"."assetId" = "asset"."id"
@@ -339,6 +340,22 @@ where
 limit
   $3
 
+-- AssetRepository.getCalendarHeatmap
+select
+  date_trunc('DAY', "asset"."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' as "date",
+  count(*) as "count"
+from
+  "asset"
+where
+  "ownerId" = $1::uuid
+  and "createdAt" >= $2
+  and "createdAt" < $3
+  and "deletedAt" is null
+group by
+  date_trunc('DAY', "asset"."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+order by
+  "date" asc
+
 -- AssetRepository.getTimeBuckets
 with
   "asset" as (
@@ -428,7 +445,8 @@ with
       )
     order by
       (asset."localDateTime" AT TIME ZONE 'UTC')::date desc,
-      "asset"."fileCreatedAt" desc
+      "asset"."fileCreatedAt" desc,
+      "asset"."originalFileName" desc
   ),
   "agg" as (
     select
@@ -503,36 +521,42 @@ order by
 limit
   $4
 
--- AssetRepository.detectOfflineExternalAssets
+-- AssetRepository.getLibraryScanPage
+select
+  "id",
+  "originalPath",
+  "isOffline",
+  "status",
+  "fileModifiedAt"
+from
+  "asset"
+where
+  "libraryId" = $1
+  and "isExternal" = $2
+  and "originalPath" > $3
+order by
+  "originalPath"
+limit
+  $4
+
+-- AssetRepository.setOffline
 update "asset"
 set
   "isOffline" = $1,
-  "deletedAt" = $2
+  "deletedAt" = coalesce("deletedAt", $2)
 where
-  "isOffline" = $3
-  and "isExternal" = $4
-  and "libraryId" = $5::uuid
-  and (
-    not "originalPath" like $6
-    or "originalPath" like $7
-  )
+  "id" = any ($3::uuid[])
+  and "createdAt" < $4
 
--- AssetRepository.filterNewExternalAssetPaths
-select
-  "path"
-from
-  unnest(array[$1]::text[]) as "path"
+-- AssetRepository.setOnline
+update "asset"
+set
+  "isOffline" = $1,
+  "deletedAt" = case
+    when "status" = 'trashed' then "deletedAt"
+  end
 where
-  not exists (
-    select
-      "originalPath"
-    from
-      "asset"
-    where
-      "asset"."originalPath" = "path"
-      and "libraryId" = $2::uuid
-      and "isExternal" = $3
-  )
+  "id" = any ($2::uuid[])
 
 -- AssetRepository.getForOriginal
 select
@@ -609,6 +633,8 @@ select
           "asset_edit"
         where
           "asset_edit"."assetId" = "asset"."id"
+        order by
+          "asset_edit"."sequence" asc
       ) as agg
   ) as "edits",
   "asset_exif"."exifImageWidth",
@@ -661,6 +687,8 @@ select
           "asset_edit"
         where
           "asset_edit"."assetId" = "asset"."id"
+        order by
+          "asset_edit"."sequence" asc
       ) as agg
   ) as "edits"
 from

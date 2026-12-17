@@ -1,4 +1,4 @@
-import { TUNABLES } from '$lib/utils/tunables';
+import { TUNABLES } from '#lib/utils/tunables.ts';
 import { TimelineManager } from '../timeline-manager.svelte';
 import type { TimelineMonth } from '../timeline-month.svelte';
 
@@ -52,18 +52,4 @@ export function updateTimelineMonthViewportProximity(timelineManager: TimelineMa
   if (isInOrNearViewport(proximity)) {
     timelineManager.clearDeferredLayout(month);
   }
-}
-
-export function calculateViewerAssetViewportProximity(
-  timelineManager: TimelineManager,
-  positionTop: number,
-  positionHeight: number,
-) {
-  const headerHeight = timelineManager.headerHeight;
-  return calculateViewportProximity(
-    positionTop,
-    positionTop + positionHeight,
-    timelineManager.visibleWindow.top - headerHeight,
-    timelineManager.visibleWindow.bottom + headerHeight,
-  );
 }

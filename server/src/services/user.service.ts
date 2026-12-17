@@ -1,25 +1,28 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Updateable } from 'kysely';
 import { DateTime } from 'luxon';
-import { SALT_ROUNDS } from 'src/constants';
-import { StorageCore } from 'src/cores/storage.core';
-import { OnEvent, OnJob } from 'src/decorators';
-import { AuthDto } from 'src/dtos/auth.dto';
-import { LicenseKeyDto, LicenseResponseDto } from 'src/dtos/license.dto';
-import { OnboardingDto, OnboardingResponseDto } from 'src/dtos/onboarding.dto';
-import { UserPreferencesResponseDto, UserPreferencesUpdateDto, mapPreferences } from 'src/dtos/user-preferences.dto';
-import { CreateProfileImageResponseDto } from 'src/dtos/user-profile.dto';
-import { UserAdminResponseDto, UserResponseDto, UserUpdateMeDto, mapUser, mapUserAdmin } from 'src/dtos/user.dto';
-import { CacheControl, JobName, JobStatus, QueueName, StorageFolder, UserMetadataKey } from 'src/enum';
-import { ArgOf } from 'src/repositories/event.repository';
-import { UserFindOptions } from 'src/repositories/user.repository';
-import { UserTable } from 'src/schema/tables/user.table';
-import { BaseService } from 'src/services/base.service';
-import { JobOf, UserMetadataItem } from 'src/types';
-import { ImmichFileResponse } from 'src/utils/file';
-import { mimeTypes } from 'src/utils/mime-types';
-import { getPreferences, getPreferencesPartial, mergePreferences } from 'src/utils/preferences';
-import { generateProfileImage } from 'src/utils/profile-image';
+import { StorageCore } from 'src/cores/storage.core.js';
+import { OnEvent, OnJob } from 'src/decorators.js';
+import { AuthDto } from 'src/dtos/auth.dto.js';
+import { CalendarHeatmapDto, CalendarHeatmapResponseDto } from 'src/dtos/calendar-heatmap.dto.js';
+import { LicenseKeyDto, LicenseResponseDto } from 'src/dtos/license.dto.js';
+import { OnboardingDto, OnboardingResponseDto } from 'src/dtos/onboarding.dto.js';
+import { UserPreferencesResponseDto, UserPreferencesUpdateDto, mapPreferences } from 'src/dtos/user-preferences.dto.js';
+import { CreateProfileImageResponseDto } from 'src/dtos/user-profile.dto.js';
+import { UserAdminResponseDto, UserResponseDto, UserUpdateMeDto, mapUser, mapUserAdmin } from 'src/dtos/user.dto.js';
+import { CacheControl, JobName, JobStatus, QueueName, StorageFolder, UserMetadataKey } from 'src/enum.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
+import { UserFindOptions } from 'src/repositories/user.repository.js';
+import { Resource } from 'src/resource-paths.js';
+import { UserTable } from 'src/schema/tables/user.table.js';
+import { BaseService } from 'src/services/base.service.js';
+import { getCalendarHeatmap } from 'src/services/shared/user-methods.js';
+import type { JobOf, UserMetadataItem } from 'src/types.js';
+import { ImmichFileResponse } from 'src/utils/file.js';
+import { mimeTypes } from 'src/utils/mime-types.js';
+import { findOrFail } from 'src/utils/misc.js';
+import { getPreferences, getPreferencesPartial, mergePreferences } from 'src/utils/preferences.js';
+import { generateProfileImage } from 'src/utils/profile-image.js';
 
 @Injectable()
 export class UserService extends BaseService {
@@ -46,6 +49,10 @@ export class UserService extends BaseService {
     return mapUserAdmin(user);
   }
 
+  getCalendarHeatmap(auth: AuthDto, dto: CalendarHeatmapDto): Promise<CalendarHeatmapResponseDto> {
+    return getCalendarHeatmap(auth.user.id, dto, { asset: this.assetRepository });
+  }
+
   async updateMe({ user }: AuthDto, dto: UserUpdateMeDto): Promise<UserAdminResponseDto> {
     if (dto.email) {
       const duplicate = await this.userRepository.getByEmail(dto.email);
@@ -61,13 +68,8 @@ export class UserService extends BaseService {
       avatarColor: dto.avatarColor,
     };
 
-    if (dto.password) {
-      const hashedPassword = await this.cryptoRepository.hashBcrypt(dto.password, SALT_ROUNDS);
-      update.password = hashedPassword;
-      update.shouldChangePassword = false;
-    }
-
     const updatedUser = await this.userRepository.update(user.id, update);
+    this.sendProfileUpdate(user.id);
 
     return mapUserAdmin(updatedUser);
   }
@@ -85,6 +87,7 @@ export class UserService extends BaseService {
       key: UserMetadataKey.Preferences,
       value: getPreferencesPartial(updated),
     });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.myPreferences()] });
 
     return mapPreferences(updated);
   }
@@ -115,6 +118,7 @@ export class UserService extends BaseService {
       profileImagePath,
       profileChangedAt: new Date(),
     });
+    this.sendProfileUpdate(auth.user.id);
 
     const toDelete = [file.path, ...(oldPath ? [oldPath] : [])];
     await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: toDelete } });
@@ -132,6 +136,7 @@ export class UserService extends BaseService {
       throw new BadRequestException("Can't delete a missing profile Image");
     }
     await this.userRepository.update(auth.user.id, { profileImagePath: '', profileChangedAt: new Date() });
+    this.sendProfileUpdate(auth.user.id);
     await this.jobRepository.queue({ name: JobName.FileDelete, data: { files: [user.profileImagePath] } });
   }
 
@@ -163,6 +168,7 @@ export class UserService extends BaseService {
 
   async deleteLicense({ user }: AuthDto): Promise<void> {
     await this.userRepository.deleteMetadata(user.id, UserMetadataKey.License);
+    this.resourceRepository.send({ userIds: [user.id], changed: [Resource.myLicense()] });
   }
 
   async setLicense(auth: AuthDto, license: LicenseKeyDto): Promise<LicenseResponseDto> {
@@ -172,19 +178,19 @@ export class UserService extends BaseService {
 
     const { licensePublicKey } = this.configRepository.getEnv();
 
-    const clientLicenseValid = this.cryptoRepository.verifySha256(
+    const isClientLicenseValid = this.cryptoRepository.verifySha256(
       license.licenseKey,
       license.activationKey,
       licensePublicKey.client,
     );
 
-    const serverLicenseValid = this.cryptoRepository.verifySha256(
+    const isServerLicenseValid = this.cryptoRepository.verifySha256(
       license.licenseKey,
       license.activationKey,
       licensePublicKey.server,
     );
 
-    if (!clientLicenseValid && !serverLicenseValid) {
+    if (!isClientLicenseValid && !isServerLicenseValid) {
       throw new BadRequestException('Invalid license key');
     }
 
@@ -194,6 +200,7 @@ export class UserService extends BaseService {
       key: UserMetadataKey.License,
       value: { ...license, activatedAt: activatedAt.toISOString() },
     });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.myLicense()] });
 
     return { ...license, activatedAt };
   }
@@ -216,6 +223,7 @@ export class UserService extends BaseService {
 
   async deleteOnboarding({ user }: AuthDto): Promise<void> {
     await this.userRepository.deleteMetadata(user.id, UserMetadataKey.Onboarding);
+    this.resourceRepository.send({ userIds: [user.id], changed: [Resource.myOnboarding()] });
   }
 
   async setOnboarding(auth: AuthDto, onboarding: OnboardingDto): Promise<OnboardingResponseDto> {
@@ -225,6 +233,7 @@ export class UserService extends BaseService {
         isOnboarded: onboarding.isOnboarded,
       },
     });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.myOnboarding()] });
 
     return {
       isOnboarded: onboarding.isOnboarded,
@@ -233,7 +242,9 @@ export class UserService extends BaseService {
 
   @OnEvent({ name: 'AssetCreate' })
   async onAssetCreate({ asset, file }: ArgOf<'AssetCreate'>) {
-    await this.userRepository.updateUsage(asset.ownerId, file.size);
+    if (file) {
+      await this.userRepository.updateUsage(asset.ownerId, file.size);
+    }
   }
 
   @OnJob({ name: JobName.UserSyncUsage, queue: QueueName.BackgroundTask })
@@ -286,19 +297,19 @@ export class UserService extends BaseService {
     await this.eventRepository.emit('UserDelete', user);
   }
 
-  private isReadyForDeletion(user: { id: string; deletedAt?: Date | null }, deleteDelay: number): boolean {
+  private isReadyForDeletion(user: { id: string; deletedAt?: Date | null }, delayUntilDeletion: number): boolean {
     if (!user.deletedAt) {
       return false;
     }
 
-    return DateTime.now().minus({ days: deleteDelay }) > DateTime.fromJSDate(user.deletedAt);
+    return DateTime.now().minus({ days: delayUntilDeletion }) > DateTime.fromJSDate(user.deletedAt);
   }
 
-  private async findOrFail(id: string, options: UserFindOptions) {
-    const user = await this.userRepository.get(id, options);
-    if (!user) {
-      throw new BadRequestException('User not found');
-    }
-    return user;
+  private sendProfileUpdate(userId: string) {
+    this.resourceRepository.send({ userIds: [userId], changed: [Resource.myUser(), Resource.user({ id: userId })] });
+  }
+
+  private findOrFail(id: string, options: UserFindOptions) {
+    return findOrFail(() => this.userRepository.get(id, options), 'User');
   }
 }

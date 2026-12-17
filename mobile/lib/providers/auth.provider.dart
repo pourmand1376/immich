@@ -1,9 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter_udid/flutter_udid.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/constants.dart';
-import 'package:immich_mobile/domain/models/metadata_key.dart';
+import 'package:immich_mobile/data/store/passkey.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
 import 'package:immich_mobile/domain/services/user.service.dart';
@@ -11,7 +10,7 @@ import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/models/auth/auth_state.model.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
-import 'package:immich_mobile/providers/infrastructure/metadata.provider.dart';
+import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/user.provider.dart';
 import 'package:immich_mobile/services/api.service.dart';
 import 'package:immich_mobile/services/auth.service.dart';
@@ -56,7 +55,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     this._ref,
   ) : super(
         const AuthState(
-          deviceId: "",
           userId: "",
           userEmail: "",
           name: '',
@@ -87,6 +85,15 @@ class AuthNotifier extends StateNotifier<AuthState> {
     return response;
   }
 
+  Future<LoginResponse?> passkeyLogin() async {
+    final response = await _ref.read(PasskeyStore.instance).login();
+    if (response != null) {
+      await saveAuthInfo(accessToken: response.accessToken);
+    }
+
+    return response;
+  }
+
   Future<void> logout() async {
     try {
       await _secureStorageService.delete(kSecuredPinCode);
@@ -102,7 +109,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> _cleanUp() async {
     state = const AuthState(
-      deviceId: "",
       userId: "",
       userEmail: "",
       name: '',
@@ -116,9 +122,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(profileImagePath: path);
   }
 
-  Future<bool> changePassword(String newPassword) async {
+  Future<bool> changePassword({required String currentPassword, required String newPassword}) async {
     try {
-      await _authService.changePassword(newPassword);
+      await _authService.changePassword(currentPassword: currentPassword, newPassword: newPassword);
       return true;
     } catch (_) {
       return false;
@@ -130,12 +136,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await _apiService.updateHeaders();
 
     final serverEndpoint = Store.get(StoreKey.serverEndpoint);
-    final headerMap = _ref.read(metadataProvider).appConfig.network.customHeaders;
+    final headerMap = _ref.read(appConfigProvider).network.customHeaders;
     final customHeaders = headerMap.isEmpty ? null : jsonEncode(headerMap);
     await _widgetService.writeCredentials(serverEndpoint, accessToken, customHeaders);
-
-    // Get the deviceid from the store if it exists, otherwise generate a new one
-    String deviceId = Store.tryGet(StoreKey.deviceId) ?? await FlutterUdid.consistentUdid;
 
     UserDto? user = _userService.tryGetMyUser();
 
@@ -144,10 +147,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       if (serverUser == null) {
         _log.severe("Unable to get user information from the server.");
       } else {
-        // If the user information is successfully retrieved, update the store
-        // Due to the flow of the code, this will always happen on first login
         user = serverUser;
-        await Store.put(StoreKey.deviceId, deviceId);
       }
     } on ApiException catch (error, stackTrace) {
       if (error.code == 401) {
@@ -167,7 +167,6 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
 
     state = state.copyWith(
-      deviceId: deviceId,
       userId: user.id,
       userEmail: user.email,
       isAuthenticated: true,
@@ -179,19 +178,20 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> saveWifiName(String wifiName) async {
-    await _ref.read(metadataProvider).write(MetadataKey.networkPreferredWifiName, wifiName);
+    await _ref.read(settingsProvider).write(.networkPreferredWifiName, wifiName);
   }
 
   Future<void> saveLocalEndpoint(String url) async {
-    await _ref.read(metadataProvider).write(MetadataKey.networkLocalEndpoint, url);
+    await _ref.read(settingsProvider).write(.networkLocalEndpoint, url);
+    await _apiService.updateHeaders();
   }
 
   String? getSavedWifiName() {
-    return _ref.read(metadataProvider).appConfig.network.preferredWifiName;
+    return _ref.read(appConfigProvider).network.preferredWifiName;
   }
 
   String? getSavedLocalEndpoint() {
-    return _ref.read(metadataProvider).appConfig.network.localEndpoint;
+    return _ref.read(appConfigProvider).network.localEndpoint;
   }
 
   /// Returns the current server endpoint (with /api) URL from the store

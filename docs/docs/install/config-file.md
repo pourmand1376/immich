@@ -2,18 +2,40 @@
 sidebar_position: 100
 ---
 
-# Config File
+# Config file
 
 A config file can be provided as an alternative to the UI configuration.
 
+The config file does not need to include all keys from the below example. Immich builds its configuration in layers, and each layer overrides the ones before it, one property at a time:
+
+1. Default values
+2. Settings saved from the web UI (stored in the database)
+3. The config file
+4. [`IMMICH_CONFIG_*` environment variables](/install/environment-variables.md#system-config)
+
+:::note Interaction with the web UI
+A property set in the config file cannot be changed from the web UI. It is shown as locked, with a note that it is set via a config file. Every other property can still be edited and saved as usual.
+:::
+
+:::caution Changed in v4
+Before v4, settings saved from the web UI were ignored while a config file was in use. They now apply to every property the config file does not set. If you used the web UI before switching to a config file, check the admin settings for old values, or set those properties in the config file.
+:::
+
+An invalid value in the config file stops the server from starting, and the error names the property:
+
+```
+Invalid config file immich-config.json:
+  ffmpeg.crf=99: Too big: expected number to be <=51
+```
+
 ### Step 1 - Create a new config file
 
-In JSON format, create a new config file (e.g. `immich.json`) and put it in a location mounted in the container that can be accessed by Immich.
+In JSON format, create a new config file (e.g. `immich-config.json`) and put it in a location mounted in the container that can be accessed by Immich.
 YAML-formatted config files are also supported.
 The default configuration looks like this:
 
 <details>
-<summary>immich.json</summary>
+<summary>immich-config.json</summary>
 
 ```json
 {
@@ -51,19 +73,22 @@ The default configuration looks like this:
     "colorspace": "p3",
     "extractEmbedded": false,
     "fullsize": {
+      "effort": "medium",
       "enabled": false,
       "format": "jpeg",
       "quality": 80
     },
     "preview": {
+      "effort": "medium",
       "format": "jpeg",
       "quality": 80,
       "size": 1440
     },
     "thumbnail": {
+      "effort": "medium",
       "format": "webp",
       "quality": 80,
-      "size": 250
+      "size": 360
     }
   },
   "job": {
@@ -125,7 +150,7 @@ The default configuration looks like this:
     },
     "clip": {
       "enabled": true,
-      "modelName": "ViT-B-32__openai"
+      "modelName": "ViT-B-16-SigLIP2__webli"
     },
     "duplicateDetection": {
       "enabled": true,
@@ -170,6 +195,14 @@ The default configuration looks like this:
     "syncQuotaUsage": true
   },
   "notifications": {
+    "apprise": {
+      "configId": "",
+      "enabled": false,
+      "password": "",
+      "timeout": 20,
+      "url": "",
+      "username": ""
+    },
     "smtp": {
       "enabled": false,
       "from": "",
@@ -204,6 +237,11 @@ The default configuration looks like this:
     "storageQuotaClaim": "immich_quota",
     "timeout": 30000,
     "tokenEndpointAuthMethod": "client_secret_post"
+  },
+  "passkey": {
+    "enabled": true,
+    "domain": null,
+    "additionalDomains": []
   },
   "passwordLogin": {
     "enabled": true
@@ -250,6 +288,10 @@ So you can just grab it from there, paste it into a file and you're pretty much 
 
 ### Step 2 - Specify the file location
 
+:::note
+If you have any `microservices` workers, they will also need to have the config file mounted to their container.
+:::
+
 In your `.env` file, set the variable `IMMICH_CONFIG_FILE` to the path of your config.
 For more information, refer to the [Environment Variables](/install/environment-variables.md) section.
 
@@ -261,7 +303,7 @@ It is recommended to reuse this variable in your `docker-compose.yml`:
 
 ```yaml
 volumes:
-  - ./configuration.yml:${IMMICH_CONFIG_FILE}
+  - ./immich-config.json:${IMMICH_CONFIG_FILE}
 ```
 
 :::

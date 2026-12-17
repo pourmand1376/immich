@@ -1,21 +1,37 @@
 import { Injectable } from '@nestjs/common';
 import { DateTime } from 'luxon';
-import semver, { SemVer } from 'semver';
-import { serverVersion } from 'src/constants';
-import { OnEvent, OnJob } from 'src/decorators';
-import { ReleaseNotification, ServerVersionResponseDto } from 'src/dtos/server.dto';
-import { CronJob, DatabaseLock, ImmichWorker, JobName, JobStatus, QueueName, SystemMetadataKey } from 'src/enum';
-import { ArgOf } from 'src/repositories/event.repository';
-import { BaseService } from 'src/services/base.service';
-import { VersionCheckMetadata } from 'src/types';
-import { handlePromiseError } from 'src/utils/misc';
+import { SemVer, diff, intersects, lt } from 'semver';
+import { serverVersion } from 'src/constants.js';
+import { OnEvent, OnJob } from 'src/decorators.js';
+import { ReleaseEventV1, ReleaseType, ServerVersionResponseDto } from 'src/dtos/server.dto.js';
+import {
+  CronJob,
+  DatabaseLock,
+  ImmichWorker,
+  JobName,
+  JobStatus,
+  QueueName,
+  ReleaseChannel,
+  SystemMetadataKey,
+} from 'src/enum.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
+import { BaseService } from 'src/services/base.service.js';
+import type { VersionCheckMetadata } from 'src/types.js';
+import { handlePromiseError } from 'src/utils/misc.js';
 
-const asNotification = ({ checkedAt, releaseVersion }: VersionCheckMetadata): ReleaseNotification => {
+const asNotification = (
+  channel: ReleaseChannel,
+  { checkedAt, releaseVersion }: VersionCheckMetadata,
+): ReleaseEventV1 => {
   return {
-    isAvailable: semver.gt(releaseVersion, serverVersion),
+    // can't use gt because it's broken for release candidates F https://github.com/npm/node-semver/issues/483
+    isAvailable: intersects(`>${serverVersion}`, releaseVersion, {
+      includePrerelease: channel === ReleaseChannel.ReleaseCandidate,
+    }),
     checkedAt,
     serverVersion: ServerVersionResponseDto.fromSemVer(serverVersion),
     releaseVersion: ServerVersionResponseDto.fromSemVer(new SemVer(releaseVersion)),
+    type: diff(serverVersion, releaseVersion) as ReleaseType,
   };
 };
 
@@ -46,16 +62,18 @@ export class VersionService extends BaseService {
         return;
       }
 
-      if (previous.version !== current) {
-        const previousVersion = new SemVer(previous.version);
+      if (previous.version === current) {
+        return;
+      }
 
-        this.logger.log(`Adding ${current} to upgrade history`);
-        await this.versionRepository.create({ version: current });
+      const previousVersion = new SemVer(previous.version);
 
-        const needsNewMemories = semver.lt(previousVersion, '1.129.0');
-        if (needsNewMemories) {
-          await this.jobRepository.queue({ name: JobName.MemoryGenerate });
-        }
+      this.logger.log(`Adding ${current} to upgrade history`);
+      await this.versionRepository.create({ version: current });
+
+      const isNeedsNewMemories = lt(previousVersion, '1.129.0');
+      if (isNeedsNewMemories) {
+        await this.jobRepository.queue({ name: JobName.MemoryGenerate });
       }
     });
   }
@@ -82,6 +100,10 @@ export class VersionService extends BaseService {
   @OnJob({ name: JobName.VersionCheck, queue: QueueName.BackgroundTask })
   async handleVersionCheck(): Promise<JobStatus> {
     try {
+      if (!this.configRepository.isProduction()) {
+        return JobStatus.Skipped;
+      }
+
       this.logger.debug('Running version check');
 
       const { newVersionCheck } = await this.getConfig({ withCache: true });
@@ -98,14 +120,21 @@ export class VersionService extends BaseService {
         }
       }
 
-      const { version: releaseVersion, published_at: publishedAt } = await this.serverInfoRepository.getLatestRelease();
+      const { version: releaseVersion, published_at: publishedAt } = await this.serverInfoRepository.getLatestRelease(
+        newVersionCheck.channel,
+      );
       const metadata: VersionCheckMetadata = { checkedAt: DateTime.utc().toISO(), releaseVersion };
 
       await this.systemMetadataRepository.set(SystemMetadataKey.VersionCheckState, metadata);
 
-      if (semver.gt(releaseVersion, serverVersion)) {
+      // can't use gt because it's broken for release candidates F https://github.com/npm/node-semver/issues/483
+      if (
+        intersects(`>${serverVersion}`, releaseVersion, {
+          includePrerelease: newVersionCheck.channel === ReleaseChannel.ReleaseCandidate,
+        })
+      ) {
         this.logger.log(`Found ${releaseVersion}, released at ${new Date(publishedAt).toLocaleString()}`);
-        this.websocketRepository.clientBroadcast('on_new_release', asNotification(metadata));
+        this.websocketRepository.clientBroadcast('on_new_release', asNotification(newVersionCheck.channel, metadata));
       }
     } catch (error: Error | any) {
       this.logger.warn(`Unable to run version check: ${error}\n${error?.stack}`);
@@ -117,7 +146,11 @@ export class VersionService extends BaseService {
 
   @OnEvent({ name: 'WebsocketConnect' })
   async onWebsocketConnection({ userId }: ArgOf<'WebsocketConnect'>) {
-    this.websocketRepository.clientSend('on_server_version', userId, serverVersion);
+    this.websocketRepository.clientSend(
+      'on_server_version',
+      userId,
+      ServerVersionResponseDto.fromSemVer(serverVersion),
+    );
 
     const { newVersionCheck } = await this.getConfig({ withCache: true });
     if (!newVersionCheck.enabled) {
@@ -126,7 +159,7 @@ export class VersionService extends BaseService {
 
     const metadata = await this.systemMetadataRepository.get(SystemMetadataKey.VersionCheckState);
     if (metadata) {
-      this.websocketRepository.clientSend('on_new_release', userId, asNotification(metadata));
+      this.websocketRepository.clientSend('on_new_release', userId, asNotification(newVersionCheck.channel, metadata));
     }
   }
 }

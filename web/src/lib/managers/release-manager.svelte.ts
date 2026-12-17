@@ -1,8 +1,8 @@
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { type ReleaseEvent } from '$lib/types';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import type { ReleaseEventV1 } from '@immich/sdk';
 
 class ReleaseManager {
-  value = $state<ReleaseEvent | undefined>();
+  value = $state<ReleaseEventV1 | undefined>();
 
   constructor() {
     eventManager.on({

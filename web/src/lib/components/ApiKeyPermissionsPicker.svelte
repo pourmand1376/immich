@@ -1,5 +1,5 @@
 <script lang="ts">
-  import ApiKeyGrid from '$lib/components/user-settings-page/UserApiKeyGrid.svelte';
+  import UserApiKeyGrid from '#lib/components/user-settings-page/UserApiKeyGrid.svelte';
   import { Permission } from '@immich/sdk';
   import { Checkbox, IconButton, Input, Label } from '@immich/ui';
   import { mdiClose } from '@mdi/js';
@@ -17,8 +17,8 @@
       continue;
     }
 
-    const [group] = permission.split('.');
-    if (!permissions[group]) {
+    const [group] = permission.split('.', 1);
+    if (!Object.hasOwn(permissions, group)) {
       permissions[group] = [];
     }
     permissions[group].push(permission);
@@ -73,6 +73,6 @@
     {/snippet}
   </Input>
   {#each filteredResults as [title, subItems] (title)}
-    <ApiKeyGrid {title} {subItems} selectedItems={selectedPermissions} {handleSelectItems} {handleDeselectItems} />
+    <UserApiKeyGrid {title} {subItems} selectedItems={selectedPermissions} {handleSelectItems} {handleDeselectItems} />
   {/each}
 </div>
