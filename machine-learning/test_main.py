@@ -2153,6 +2153,7 @@ def stub_model() -> mock.MagicMock:
     model.graph.return_value = None
     return model
 
+
 @pytest.mark.asyncio
 class TestCache:
     async def test_caches(self) -> None:
