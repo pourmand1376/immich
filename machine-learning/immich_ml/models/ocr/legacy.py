@@ -9,11 +9,13 @@ class TextModel[O: Options](InferenceModel[O]):
 
     @property
     def _model_format_default(self) -> ModelFormat:
-        # the older exports come in no other format
-        return ModelFormat.ONNX if settings.legacy_models else super()._model_format_default
+        # RapidOCR-hosted exports are only available in ONNX format.
+        is_arabic = self.model_name.startswith("ARABIC__")
+        return ModelFormat.ONNX if settings.legacy_models or is_arabic else super()._model_format_default
 
     def download(self) -> None:
-        if not settings.legacy_models or self.cached:
+        is_arabic = self.model_name.startswith("ARABIC__")
+        if (not settings.legacy_models and not is_arabic) or self.cached:
             return super().download()
         # here, as only an install still on the older exports has a use for it
         from rapidocr.inference_engine.base import FileInfo, InferSession
