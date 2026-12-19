@@ -1989,6 +1989,25 @@ class TestOcr:
         assert TextRecognizer("ARABIC__PP-OCRv5_mobile", cache_dir=path).model_format == ModelFormat.ONNX
         assert TextDetector("ARABIC__PP-OCRv5_mobile", cache_dir=path).model_format == ModelFormat.ONNX
 
+    @pytest.mark.parametrize(
+        ("model_class", "model_file"),
+        [
+            (TextRecognizer, "arabic_PP-OCRv5_rec_mobile.onnx"),
+            (TextDetector, "ch_PP-OCRv5_det_mobile.onnx"),
+        ],
+    )
+    def test_arabic_model_resolves_rapidocr_artifact(
+        self, tmp_path: Path, mocker: MockerFixture, model_class: Any, model_file: str
+    ) -> None:
+        mocker.patch.object(settings, "model_revision", "v2")
+        download = mocker.patch("rapidocr.utils.download_file.DownloadFile.run")
+
+        model_class("ARABIC__PP-OCRv5_mobile", cache_dir=tmp_path).download()
+
+        artifact = download.call_args.args[0]
+        assert artifact.file_url.endswith(f"/{model_file}")
+        assert artifact.sha256
+
     @pytest.mark.parametrize(("crop", "fed_width"), [(96, 224), (384, 480)])  # the floor, then a quarter past the text
     def test_rec_feeds_raw_rgb_padded_to_the_batch_width(
         self, path: mock.Mock, mocker: MockerFixture, stub_session: Callable[..., mock.Mock], crop: int, fed_width: int
