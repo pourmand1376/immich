@@ -1952,6 +1952,62 @@ class TestOcr:
         TextDetector("PP-OCRv5_mobile", cache_dir=tmp_path).download()
         snapshot_download.assert_called_once()
 
+    @pytest.mark.parametrize(
+        ("model_class", "task_type", "language"),
+        [(TextRecognizer, "REC", "ARABIC"), (TextDetector, "DET", "CH")],
+    )
+    def test_arabic_models_use_rapidocr_onnx_downloads_on_v2(
+        self,
+        tmp_path: Path,
+        snapshot_download: mock.Mock,
+        mocker: MockerFixture,
+        model_class: Any,
+        task_type: str,
+        language: str,
+    ) -> None:
+        mocker.patch.object(settings, "model_revision", "v2")
+        get_model_url = mocker.patch(
+            "rapidocr.inference_engine.base.InferSession.get_model_url",
+            return_value={"model_dir": "https://example.test/model.onnx", "SHA256": "abc"},
+        )
+        download = mocker.patch("rapidocr.utils.download_file.DownloadFile.run")
+
+        model_class("ARABIC__PP-OCRv5_mobile", cache_dir=tmp_path).download()
+
+        model_info = get_model_url.call_args.args[0]
+        assert model_info.lang_type.name == language
+        assert model_info.task_type.name == task_type
+        assert model_info.ocr_version.name == "PPOCRV5"
+        assert model_info.model_type.name == "MOBILE"
+        assert download.call_args.args[0].save_path == tmp_path / f"{model_class.identity[0].value}/model.onnx"
+        snapshot_download.assert_not_called()
+
+    def test_arabic_models_use_onnx_format(self, path: mock.Mock) -> None:
+        from immich_ml.models.constants import get_model_source
+
+        assert get_model_source("ARABIC__PP-OCRv5_mobile") == ModelSource.PADDLE
+        assert TextRecognizer("ARABIC__PP-OCRv5_mobile", cache_dir=path).model_format == ModelFormat.ONNX
+        assert TextDetector("ARABIC__PP-OCRv5_mobile", cache_dir=path).model_format == ModelFormat.ONNX
+
+    @pytest.mark.parametrize(
+        ("model_class", "model_file"),
+        [
+            (TextRecognizer, "arabic_PP-OCRv5_rec_mobile.onnx"),
+            (TextDetector, "ch_PP-OCRv5_det_mobile.onnx"),
+        ],
+    )
+    def test_arabic_model_resolves_rapidocr_artifact(
+        self, tmp_path: Path, mocker: MockerFixture, model_class: Any, model_file: str
+    ) -> None:
+        mocker.patch.object(settings, "model_revision", "v2")
+        download = mocker.patch("rapidocr.utils.download_file.DownloadFile.run")
+
+        model_class("ARABIC__PP-OCRv5_mobile", cache_dir=tmp_path).download()
+
+        artifact = download.call_args.args[0]
+        assert artifact.file_url.endswith(f"/{model_file}")
+        assert artifact.sha256
+
     @pytest.mark.parametrize(("crop", "fed_width"), [(96, 224), (384, 480)])  # the floor, then a quarter past the text
     def test_rec_feeds_raw_rgb_padded_to_the_batch_width(
         self, path: mock.Mock, mocker: MockerFixture, stub_session: Callable[..., mock.Mock], crop: int, fed_width: int
